@@ -1,3 +1,4 @@
+// src/context/AuthContext.tsx
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { api } from '../config/api';
 import { User } from '../types';
@@ -22,8 +23,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const token = localStorage.getItem('token');
     const storedUser = localStorage.getItem('user');
-    
+
     if (token && storedUser) {
+      api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
       setUser(JSON.parse(storedUser));
       checkKiteStatus();
     }
@@ -32,25 +34,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string) => {
     const response = await api.post('/auth/login', { email, password });
     const { token, user: userData } = response.data.data;
-    
+
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(userData));
+    api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
     setUser({
       id: userData.id,
       email: userData.email,
       name: userData.name,
       createdAt: new Date(userData.createdAt || Date.now()),
     });
-    
+
     await checkKiteStatus();
   };
 
   const register = async (name: string, email: string, password: string) => {
     const response = await api.post('/auth/register', { name, email, password });
     const { token, user: userData } = response.data.data;
-    
+
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(userData));
+    api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
     setUser({
       id: userData.id,
       email: userData.email,
@@ -64,6 +70,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsKiteLinked(false);
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    delete api.defaults.headers.common['Authorization'];
   };
 
   const checkKiteStatus = async () => {
@@ -78,15 +85,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const linkKiteAccount = async () => {
     try {
-      // Get login URL
       const response = await api.post('/kite/link');
       const { loginUrl } = response.data.data;
-      
-      // Open Kite login in new window
       window.open(loginUrl, '_blank', 'width=600,height=700');
-      
-      // You'll need to handle the callback on your backend
-      // and then refresh the Kite status
       setTimeout(() => checkKiteStatus(), 3000);
     } catch (error) {
       throw new Error('Failed to link Kite account');

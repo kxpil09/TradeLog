@@ -6,7 +6,7 @@ Simple Flask backend for automated trading journal
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from flask_pymongo import PyMongo
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, UTC
 import jwt
 import bcrypt
 import os
@@ -15,7 +15,8 @@ from kiteconnect import KiteConnect
 import schedule
 import threading
 import time
-
+from bson.objectid import ObjectId
+from pymongo.errors import ConnectionFailure
 
 # Initialize Flask app
 app = Flask(__name__)
@@ -28,14 +29,17 @@ app.config['KITE_API_KEY'] = os.getenv('KITE_API_KEY', 'your_kite_api_key')
 app.config['KITE_API_SECRET'] = os.getenv('KITE_API_SECRET', 'your_kite_api_secret')
 
 # Initialize MongoDB
-mongo = PyMongo(app)
+try:
+    mongo = PyMongo(app)
+except ConnectionFailure as e:
+    print(f"Error connecting to MongoDB: {e}")
+    mongo = None
 
 # Database collections
-users = mongo.db.users
-kite_connections = mongo.db.kite_connections
-journal_entries = mongo.db.journal_entries
-trades = mongo.db.trades
-
+users = mongo.db.users if mongo else None
+kite_connections = mongo.db.kite_connections if mongo else None
+journal_entries = mongo.db.journal_entries if mongo else None
+trades = mongo.db.trades if mongo else None
 
 # -------------------------------
 # Authentication Decorator
@@ -51,7 +55,22 @@ def token_required(f):
         try:
             token = token.replace('Bearer ', '')
             data = jwt.decode(token, app.config['SECRET_KEY'], algorithms=['HS256'])
-            current_user = users.find_one({'_id': data['user_id']})
+            
+            # Debug: Print what we got from token
+            print(f"Token data: {data}")
+            print(f"User ID from token: {data['user_id']}")
+            print(f"User ID type: {type(data['user_id'])}")
+            
+            # Convert user_id string to ObjectId for database lookup
+            try:
+                user_id_obj = ObjectId(data['user_id'])
+                print(f"Converted to ObjectId: {user_id_obj}")
+            except Exception as e:
+                print(f"Error converting to ObjectId: {e}")
+                return jsonify({'success': False, 'error': 'Invalid user ID format'}), 401
+            
+            current_user = users.find_one({'_id': user_id_obj})
+            print(f"User found: {current_user is not None}")
             
             if not current_user:
                 return jsonify({'success': False, 'error': 'User not found'}), 401
@@ -60,11 +79,15 @@ def token_required(f):
             return jsonify({'success': False, 'error': 'Token expired'}), 401
         except jwt.InvalidTokenError:
             return jsonify({'success': False, 'error': 'Invalid token'}), 401
+        except Exception as e:
+            print(f"Unexpected error: {e}")
+            import traceback
+            traceback.print_exc()
+            return jsonify({'success': False, 'error': str(e)}), 401
         
         return f(current_user, *args, **kwargs)
     
     return decorated
-
 
 # -------------------------------
 # AUTH ROUTES
@@ -94,14 +117,14 @@ def register():
             'name': name,
             'email': email,
             'password': hashed_password,
-            'createdAt': datetime.utcnow()
+            'createdAt': datetime.now(UTC)
         }).inserted_id
         
         # Generate token
         token = jwt.encode({
             'user_id': str(user_id),
             'email': email,
-            'exp': datetime.utcnow() + timedelta(days=7)
+            'exp': datetime.now(UTC) + timedelta(days=7)
         }, app.config['SECRET_KEY'], algorithm='HS256')
         
         return jsonify({
@@ -119,7 +142,6 @@ def register():
         
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
-
 
 @app.route('/auth/login', methods=['POST'])
 def login():
@@ -145,7 +167,7 @@ def login():
         token = jwt.encode({
             'user_id': str(user['_id']),
             'email': user['email'],
-            'exp': datetime.utcnow() + timedelta(days=7)
+            'exp': datetime.now(UTC) + timedelta(days=7)
         }, app.config['SECRET_KEY'], algorithm='HS256')
         
         return jsonify({
@@ -164,7 +186,6 @@ def login():
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
-
 @app.route('/auth/me', methods=['GET'])
 @token_required
 def get_profile(current_user):
@@ -178,7 +199,6 @@ def get_profile(current_user):
             'createdAt': current_user['createdAt']
         }
     }), 200
-
 
 # -------------------------------
 # KITE CONNECTION ROUTES
@@ -199,7 +219,6 @@ def link_kite_account(current_user):
         
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
-
 
 @app.route('/kite/callback', methods=['POST'])
 @token_required
@@ -228,7 +247,7 @@ def kite_callback(current_user):
                     'accessToken': session_data['access_token'],
                     'apiKey': app.config['KITE_API_KEY'],
                     'isActive': True,
-                    'updatedAt': datetime.utcnow()
+                    'updatedAt': datetime.now(UTC)
                 }
             },
             upsert=True
@@ -242,7 +261,6 @@ def kite_callback(current_user):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
-
 @app.route('/kite/status', methods=['GET'])
 @token_required
 def kite_status(current_user):
@@ -255,7 +273,6 @@ def kite_status(current_user):
             'isLinked': connection is not None and connection.get('isActive', False)
         }
     }), 200
-
 
 # -------------------------------
 # JOURNAL ROUTES
@@ -282,14 +299,16 @@ def get_journal_entries(current_user):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
-
 @app.route('/journal/<entry_id>', methods=['GET'])
 @token_required
 def get_journal_entry(current_user, entry_id):
     """Get single journal entry with trades"""
     try:
+        # --- FIXED: Convert entry_id string to ObjectId for database lookup ---
+        entry_id_obj = ObjectId(entry_id)
+        
         entry = journal_entries.find_one({
-            '_id': entry_id,
+            '_id': entry_id_obj,
             'userId': str(current_user['_id'])
         })
         
@@ -315,7 +334,6 @@ def get_journal_entry(current_user, entry_id):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
-
 @app.route('/journal/<entry_id>/notes', methods=['PUT'])
 @token_required
 def update_notes(current_user, entry_id):
@@ -324,9 +342,12 @@ def update_notes(current_user, entry_id):
         data = request.get_json()
         notes = data.get('notes', '')
         
+        # --- FIXED: Convert entry_id string to ObjectId for database lookup ---
+        entry_id_obj = ObjectId(entry_id)
+        
         result = journal_entries.update_one(
-            {'_id': entry_id, 'userId': str(current_user['_id'])},
-            {'$set': {'notes': notes, 'updatedAt': datetime.utcnow()}}
+            {'_id': entry_id_obj, 'userId': str(current_user['_id'])},
+            {'$set': {'notes': notes, 'updatedAt': datetime.now(UTC)}}
         )
         
         if result.matched_count == 0:
@@ -340,14 +361,15 @@ def update_notes(current_user, entry_id):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
-
 # -------------------------------
 # SYNC TRADES FUNCTION
 # -------------------------------
 def sync_user_trades(user_id):
     """Sync trades from Kite for a user"""
     try:
-        connection = kite_connections.find_one({'userId': user_id})
+        # --- FIXED: Find connection by ObjectId instead of string ---
+        user_id_obj = ObjectId(user_id)
+        connection = kite_connections.find_one({'userId': str(user_id_obj)})
         if not connection or not connection.get('isActive'):
             return
         
@@ -355,7 +377,7 @@ def sync_user_trades(user_id):
         kite.set_access_token(connection['accessToken'])
         
         # Get today's trades
-        today = datetime.now().date()
+        today = datetime.now(UTC).date()
         orders = kite.orders()
         
         # Filter completed orders for today
@@ -407,30 +429,30 @@ def sync_user_trades(user_id):
                 # Create journal entry if not exists
                 if not journal_entry_id:
                     entry = journal_entries.find_one({
-                        'userId': user_id,
-                        'date': datetime.combine(today, datetime.min.time())
+                        'userId': str(user_id_obj),
+                        'date': datetime.combine(today, datetime.min.time(), UTC)
                     })
                     
                     if not entry:
                         journal_entry_id = journal_entries.insert_one({
-                            'userId': user_id,
-                            'date': datetime.combine(today, datetime.min.time()),
+                            'userId': str(user_id_obj),
+                            'date': datetime.combine(today, datetime.min.time(), UTC),
                             'totalPnl': 0,
                             'totalTrades': 0,
                             'winningTrades': 0,
                             'losingTrades': 0,
                             'notes': '',
-                            'createdAt': datetime.utcnow()
+                            'createdAt': datetime.now(UTC)
                         }).inserted_id
                     else:
                         journal_entry_id = entry['_id']
                 
                 # Save trade
                 trades.insert_one({
-                    'userId': user_id,
+                    'userId': str(user_id_obj),
                     'journalEntryId': str(journal_entry_id),
                     'symbol': symbol,
-                    'tradedOn': datetime.combine(today, datetime.min.time()),
+                    'tradedOn': datetime.combine(today, datetime.min.time(), UTC),
                     'quantity': quantity,
                     'buyPrice': buy_price,
                     'sellPrice': sell_price,
@@ -439,7 +461,7 @@ def sync_user_trades(user_id):
                     'netPnl': net_pnl,
                     'tradeType': buy['product'],
                     'exchange': buy['exchange'],
-                    'createdAt': datetime.utcnow()
+                    'createdAt': datetime.now(UTC)
                 })
         
         # Update journal entry totals
@@ -452,22 +474,21 @@ def sync_user_trades(user_id):
                         'totalTrades': total_trades,
                         'winningTrades': winning_trades,
                         'losingTrades': losing_trades,
-                        'updatedAt': datetime.utcnow()
+                        'updatedAt': datetime.now(UTC)
                     }
                 }
             )
         
         # Update last synced time
         kite_connections.update_one(
-            {'userId': user_id},
-            {'$set': {'lastSyncedAt': datetime.utcnow()}}
+            {'userId': str(user_id_obj)},
+            {'$set': {'lastSyncedAt': datetime.now(UTC)}}
         )
         
         print(f"✓ Synced trades for user {user_id}")
         
     except Exception as e:
         print(f"✗ Error syncing trades for user {user_id}: {str(e)}")
-
 
 def sync_all_users():
     """Sync trades for all users with active Kite connections"""
@@ -479,15 +500,6 @@ def sync_all_users():
     
     print("Trade sync completed!")
 
-
-# Schedule daily sync at 4 PM IST (market close)
-def run_scheduler():
-    schedule.every().day.at("16:00").do(sync_all_users)
-    while True:
-        schedule.run_pending()
-        time.sleep(60)
-
-
 # -------------------------------
 # HEALTH CHECK
 # -------------------------------
@@ -495,6 +507,16 @@ def run_scheduler():
 def health_check():
     return jsonify({'status': 'ok', 'service': 'tradelog-backend'}), 200
 
+# -------------------------------
+# SCHEDULER FUNCTION
+# -------------------------------
+def run_scheduler():
+    """Run the daily sync scheduler in a background thread."""
+    # Schedule sync_all_users to run every day at 6:00 PM UTC
+    schedule.every().day.at("18:00").do(sync_all_users)
+    while True:
+        schedule.run_pending()
+        time.sleep(60)
 
 # -------------------------------
 # START SERVER
