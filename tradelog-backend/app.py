@@ -234,20 +234,30 @@ def kite_callback():
         request_token = request.args.get('request_token')
         status = request.args.get('status')
         
-        print(f"Kite callback received - Status: {status}, Token: {request_token}")
+        print("=" * 60)
+        print("KITE CALLBACK RECEIVED")
+        print(f"Status: {status}")
+        print(f"Request Token: {request_token}")
+        print(f"Frontend URL from config: {app.config['FRONTEND_URL']}")
+        print("=" * 60)
         
         if status != 'success' or not request_token:
-            print("Kite auth failed or missing token")
-            return redirect(f"{app.config['FRONTEND_URL']}/dashboard?kite_error=auth_failed")
+            print("❌ Kite auth failed or missing token")
+            redirect_url = f"{app.config['FRONTEND_URL']}/dashboard?kite_error=auth_failed"
+            print(f"Redirecting to: {redirect_url}")
+            return redirect(redirect_url)
         
         # Redirect to frontend with the request_token
-        # Frontend will call /kite/connect with this token + auth header
-        print(f"Redirecting to frontend with request_token")
-        return redirect(f"{app.config['FRONTEND_URL']}/kite-callback?request_token={request_token}")
+        redirect_url = f"{app.config['FRONTEND_URL']}/kite-callback?request_token={request_token}"
+        print(f"✅ Redirecting to: {redirect_url}")
+        return redirect(redirect_url)
         
     except Exception as e:
-        print(f"Error in kite callback: {e}")
-        return redirect(f"{app.config['FRONTEND_URL']}/dashboard?kite_error={str(e)}")
+        print(f"❌ Error in kite callback: {e}")
+        import traceback
+        traceback.print_exc()
+        redirect_url = f"{app.config['FRONTEND_URL']}/dashboard?kite_error={str(e)}"
+        return redirect(redirect_url)
 
 @app.route('/kite/connect', methods=['POST'])
 @token_required
