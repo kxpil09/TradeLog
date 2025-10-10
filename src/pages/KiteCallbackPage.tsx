@@ -1,4 +1,3 @@
-// src/pages/KiteCallbackPage.tsx
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +14,7 @@ const KiteCallbackPage: React.FC = () => {
     const processCallback = async () => {
       // Check if user is authenticated
       if (!isAuthenticated) {
+        console.log('User not authenticated, redirecting to auth');
         setStatus('error');
         setErrorMessage('You must be logged in to link your Kite account');
         setTimeout(() => navigate('/auth'), 2000);
@@ -23,13 +23,13 @@ const KiteCallbackPage: React.FC = () => {
 
       // Get parameters from URL
       const requestToken = searchParams.get('request_token');
-      const action = searchParams.get('action');
       const callbackStatus = searchParams.get('status');
 
-      console.log('Callback params:', { requestToken, action, callbackStatus });
+      console.log('Callback params:', { requestToken, callbackStatus });
 
       // Check if linking was successful
       if (callbackStatus !== 'success' || !requestToken) {
+        console.log('Callback failed or missing token');
         setStatus('error');
         setErrorMessage('Authentication failed or was cancelled by user');
         setTimeout(() => navigate('/link-account'), 3000);
@@ -37,8 +37,11 @@ const KiteCallbackPage: React.FC = () => {
       }
 
       try {
+        console.log('Sending request token to backend...');
         // Send request token to backend
         const result = await handleKiteCallback(requestToken);
+
+        console.log('Backend response:', result);
 
         if (result.success) {
           setStatus('success');
@@ -49,6 +52,7 @@ const KiteCallbackPage: React.FC = () => {
           setTimeout(() => navigate('/link-account'), 3000);
         }
       } catch (err: any) {
+        console.error('Error processing callback:', err);
         setStatus('error');
         setErrorMessage(err.message || 'An unexpected error occurred');
         setTimeout(() => navigate('/link-account'), 3000);

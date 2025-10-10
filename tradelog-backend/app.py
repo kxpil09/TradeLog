@@ -226,11 +226,66 @@ def link_kite_account(current_user):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+# Add this POST endpoint to handle the callback from frontend
+@app.route('/kite/callback', methods=['POST'])
+@token_required
+def kite_callback_post(current_user):
+    """Handle Kite callback from frontend - receives request_token in body"""
+    try:
+        data = request.get_json()
+        request_token = data.get('request_token')
+        
+        if not request_token:
+            return jsonify({'success': False, 'error': 'Request token missing'}), 400
+        
+        print("=" * 60)
+        print(f"Processing Kite callback for user: {current_user['email']}")
+        print(f"Request Token: {request_token}")
+        print("=" * 60)
+        
+        # Generate access token
+        kite = KiteConnect(api_key=app.config['KITE_API_KEY'])
+        session_data = kite.generate_session(
+            request_token,
+            api_secret=app.config['KITE_API_SECRET']
+        )
+        
+        print(f"✅ Kite session generated successfully")
+        
+        # Save connection
+        kite_connections.update_one(
+            {'userId': str(current_user['_id'])},
+            {
+                '$set': {
+                    'userId': str(current_user['_id']),
+                    'accessToken': session_data['access_token'],
+                    'apiKey': app.config['KITE_API_KEY'],
+                    'isActive': True,
+                    'updatedAt': datetime.now(UTC)
+                }
+            },
+            upsert=True
+        )
+        
+        print(f"✅ Kite connection saved to database")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Kite account linked successfully'
+        }), 200
+        
+    except Exception as e:
+        print(f"❌ Error in kite callback: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+# Update the GET callback to redirect correctly
 @app.route('/kite/callback', methods=['GET'])
-def kite_callback():
+def kite_callback_get():
     """Handle Kite callback - receives request_token as query parameter"""
     try:
-        # Get request_token from query parameters
         request_token = request.args.get('request_token')
         status = request.args.get('status')
         
@@ -238,17 +293,15 @@ def kite_callback():
         print("KITE CALLBACK RECEIVED")
         print(f"Status: {status}")
         print(f"Request Token: {request_token}")
-        print(f"Frontend URL from config: {app.config['FRONTEND_URL']}")
         print("=" * 60)
         
         if status != 'success' or not request_token:
             print("❌ Kite auth failed or missing token")
-            redirect_url = f"{app.config['FRONTEND_URL']}/dashboard?kite_error=auth_failed"
-            print(f"Redirecting to: {redirect_url}")
+            redirect_url = f"{app.config['FRONTEND_URL']}/link-account?error=auth_failed"
             return redirect(redirect_url)
         
-        # Redirect to frontend with the request_token
-        redirect_url = f"{app.config['FRONTEND_URL']}/kite-callback?request_token={request_token}"
+        # Redirect to frontend callback page (note: /kite/callback not /kite-callback)
+        redirect_url = f"{app.config['FRONTEND_URL']}/kite/callback?request_token={request_token}&status=success"
         print(f"✅ Redirecting to: {redirect_url}")
         return redirect(redirect_url)
         
@@ -256,7 +309,7 @@ def kite_callback():
         print(f"❌ Error in kite callback: {e}")
         import traceback
         traceback.print_exc()
-        redirect_url = f"{app.config['FRONTEND_URL']}/dashboard?kite_error={str(e)}"
+        redirect_url = f"{app.config['FRONTEND_URL']}/link-account?error={str(e)}"
         return redirect(redirect_url)
 
 @app.route('/kite/connect', methods=['POST'])

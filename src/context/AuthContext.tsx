@@ -29,6 +29,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
       setUser(JSON.parse(storedUser));
       checkKiteStatus();
+      
+      // Check if there's a pending Kite token from a previous redirect
+      const pendingToken = sessionStorage.getItem('pending_kite_token');
+      if (pendingToken) {
+        console.log('Found pending Kite token, processing...');
+        sessionStorage.removeItem('pending_kite_token');
+        // Redirect to callback page with the token
+        window.location.href = `/kite-callback?request_token=${pendingToken}`;
+      }
     }
   }, []);
 
@@ -90,7 +99,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { loginUrl } = response.data.data;
       
       // Redirect to Kite login in the same window
-      // Kite will redirect back to localhost:3000/kite/callback
+      // Kite will redirect back to your callback URL
       window.location.href = loginUrl;
     } catch (error) {
       throw new Error('Failed to link Kite account');
@@ -99,7 +108,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const handleKiteCallback = async (requestToken: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      const response = await api.post('/kite/callback', {
+      // FIXED: Changed from /kite/callback to /kite/connect
+      const response = await api.post('/kite/connect', {
         request_token: requestToken
       });
 
