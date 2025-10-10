@@ -3,7 +3,7 @@ TradeLog Backend - Main Application
 Simple Flask backend for automated trading journal
 """
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, redirect
 from flask_cors import CORS
 from flask_pymongo import PyMongo
 from datetime import datetime, timedelta, UTC
@@ -24,13 +24,15 @@ CORS(app, origins=[
     "http://localhost:3000",
     "http://localhost:5173",
     "http://localhost:5174",
-    "https://trade-log-mu.vercel.app/",  # Add your Vercel URL
+    "https://trade-log-mu.vercel.app",  # Removed trailing slash
 ])
+
 # Configuration
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'your-secret-key-change-this')
 app.config['MONGO_URI'] = os.getenv('MONGO_URI', 'mongodb://localhost:27017/tradelog')
 app.config['KITE_API_KEY'] = os.getenv('KITE_API_KEY', 'your_kite_api_key')
 app.config['KITE_API_SECRET'] = os.getenv('KITE_API_SECRET', 'your_kite_api_secret')
+app.config['FRONTEND_URL'] = os.getenv('FRONTEND_URL', 'http://localhost:3000')
 
 # Initialize MongoDB
 try:
@@ -224,10 +226,33 @@ def link_kite_account(current_user):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
-@app.route('/kite/callback', methods=['POST'])
+@app.route('/kite/callback', methods=['GET'])
+def kite_callback():
+    """Handle Kite callback - receives request_token as query parameter"""
+    try:
+        # Get request_token from query parameters
+        request_token = request.args.get('request_token')
+        status = request.args.get('status')
+        
+        print(f"Kite callback received - Status: {status}, Token: {request_token}")
+        
+        if status != 'success' or not request_token:
+            print("Kite auth failed or missing token")
+            return redirect(f"{app.config['FRONTEND_URL']}/dashboard?kite_error=auth_failed")
+        
+        # Redirect to frontend with the request_token
+        # Frontend will call /kite/connect with this token + auth header
+        print(f"Redirecting to frontend with request_token")
+        return redirect(f"{app.config['FRONTEND_URL']}/kite-callback?request_token={request_token}")
+        
+    except Exception as e:
+        print(f"Error in kite callback: {e}")
+        return redirect(f"{app.config['FRONTEND_URL']}/dashboard?kite_error={str(e)}")
+
+@app.route('/kite/connect', methods=['POST'])
 @token_required
-def kite_callback(current_user):
-    """Handle Kite callback and save access token"""
+def kite_connect(current_user):
+    """Complete Kite connection with request_token from frontend"""
     try:
         data = request.get_json()
         request_token = data.get('request_token')
@@ -235,12 +260,16 @@ def kite_callback(current_user):
         if not request_token:
             return jsonify({'success': False, 'error': 'Request token missing'}), 400
         
+        print(f"Connecting Kite for user: {current_user['email']}")
+        
         # Generate access token
         kite = KiteConnect(api_key=app.config['KITE_API_KEY'])
         session_data = kite.generate_session(
             request_token,
             api_secret=app.config['KITE_API_SECRET']
         )
+        
+        print(f"Kite session generated successfully")
         
         # Save connection
         kite_connections.update_one(
@@ -257,12 +286,17 @@ def kite_callback(current_user):
             upsert=True
         )
         
+        print(f"Kite connection saved to database")
+        
         return jsonify({
             'success': True,
             'message': 'Kite account linked successfully'
         }), 200
         
     except Exception as e:
+        print(f"Error connecting Kite: {e}")
+        import traceback
+        traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/kite/status', methods=['GET'])
@@ -308,7 +342,7 @@ def get_journal_entries(current_user):
 def get_journal_entry(current_user, entry_id):
     """Get single journal entry with trades"""
     try:
-        # --- FIXED: Convert entry_id string to ObjectId for database lookup ---
+        # Convert entry_id string to ObjectId for database lookup
         entry_id_obj = ObjectId(entry_id)
         
         entry = journal_entries.find_one({
@@ -346,7 +380,7 @@ def update_notes(current_user, entry_id):
         data = request.get_json()
         notes = data.get('notes', '')
         
-        # --- FIXED: Convert entry_id string to ObjectId for database lookup ---
+        # Convert entry_id string to ObjectId for database lookup
         entry_id_obj = ObjectId(entry_id)
         
         result = journal_entries.update_one(
@@ -371,9 +405,8 @@ def update_notes(current_user, entry_id):
 def sync_user_trades(user_id):
     """Sync trades from Kite for a user"""
     try:
-        # --- FIXED: Find connection by ObjectId instead of string ---
-        user_id_obj = ObjectId(user_id)
-        connection = kite_connections.find_one({'userId': str(user_id_obj)})
+        # Find connection by userId string
+        connection = kite_connections.find_one({'userId': user_id})
         if not connection or not connection.get('isActive'):
             return
         
@@ -433,13 +466,13 @@ def sync_user_trades(user_id):
                 # Create journal entry if not exists
                 if not journal_entry_id:
                     entry = journal_entries.find_one({
-                        'userId': str(user_id_obj),
+                        'userId': user_id,
                         'date': datetime.combine(today, datetime.min.time(), UTC)
                     })
                     
                     if not entry:
                         journal_entry_id = journal_entries.insert_one({
-                            'userId': str(user_id_obj),
+                            'userId': user_id,
                             'date': datetime.combine(today, datetime.min.time(), UTC),
                             'totalPnl': 0,
                             'totalTrades': 0,
@@ -453,7 +486,7 @@ def sync_user_trades(user_id):
                 
                 # Save trade
                 trades.insert_one({
-                    'userId': str(user_id_obj),
+                    'userId': user_id,
                     'journalEntryId': str(journal_entry_id),
                     'symbol': symbol,
                     'tradedOn': datetime.combine(today, datetime.min.time(), UTC),
@@ -485,7 +518,7 @@ def sync_user_trades(user_id):
         
         # Update last synced time
         kite_connections.update_one(
-            {'userId': str(user_id_obj)},
+            {'userId': user_id},
             {'$set': {'lastSyncedAt': datetime.now(UTC)}}
         )
         
