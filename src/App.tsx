@@ -10,6 +10,7 @@ import JournalPage from './pages/JournalPage';
 import JournalEntryDetailPage from './pages/JournalEntryDetailPage';
 import AccountLinkingPage from './pages/AccountLinkingPage';
 import LandingPage from './pages/LandingPage';
+import KiteCallbackPage from './pages/KiteCallbackPage';
 
 // Layout for authenticated routes
 const ProtectedLayout: React.FC = () => {
@@ -43,6 +44,9 @@ function App() {
               {/* Public routes */}
               <Route path="/" element={<LandingPage />} />
               <Route path="/auth" element={<UnprotectedRoute />} />
+              
+              {/* Kite callback route - needs to be accessible */}
+              <Route path="/kite/callback" element={<KiteCallbackPage />} />
 
               {/* Protected routes */}
               <Route element={<ProtectedLayout />}>

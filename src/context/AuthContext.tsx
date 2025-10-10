@@ -12,6 +12,7 @@ interface AuthContextType {
   isKiteLinked: boolean;
   linkKiteAccount: () => Promise<void>;
   checkKiteStatus: () => Promise<void>;
+  handleKiteCallback: (requestToken: string) => Promise<{ success: boolean; error?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -87,10 +88,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const response = await api.post('/kite/link');
       const { loginUrl } = response.data.data;
-      window.open(loginUrl, '_blank', 'width=600,height=700');
-      setTimeout(() => checkKiteStatus(), 3000);
+      
+      // Redirect to Kite login in the same window
+      // Kite will redirect back to localhost:3000/kite/callback
+      window.location.href = loginUrl;
     } catch (error) {
       throw new Error('Failed to link Kite account');
+    }
+  };
+
+  const handleKiteCallback = async (requestToken: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const response = await api.post('/kite/callback', {
+        request_token: requestToken
+      });
+
+      if (response.data.success) {
+        // Update Kite linked status
+        setIsKiteLinked(true);
+        await checkKiteStatus();
+        
+        return { success: true };
+      } else {
+        return { 
+          success: false, 
+          error: response.data.error || 'Failed to link account' 
+        };
+      }
+    } catch (error: any) {
+      console.error('Kite callback error:', error);
+      return { 
+        success: false, 
+        error: error.response?.data?.error || error.message || 'Network error occurred' 
+      };
     }
   };
 
@@ -105,6 +135,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isKiteLinked,
         linkKiteAccount,
         checkKiteStatus,
+        handleKiteCallback,
       }}
     >
       {children}
