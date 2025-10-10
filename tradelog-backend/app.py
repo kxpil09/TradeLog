@@ -20,8 +20,12 @@ from pymongo.errors import ConnectionFailure
 
 # Initialize Flask app
 app = Flask(__name__)
-CORS(app)
-
+CORS(app, origins=[
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "https://trade-log-mu.vercel.app/",  # Add your Vercel URL
+])
 # Configuration
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'your-secret-key-change-this')
 app.config['MONGO_URI'] = os.getenv('MONGO_URI', 'mongodb://localhost:27017/tradelog')
